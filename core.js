@@ -104,10 +104,18 @@
     if (s.startsWith('pbkdf2$')) { const [, it, sh, hh] = s.split('$'); return sameHex(A.pbkdf2Hex(pw, sh, +it || PW_ITER), hh || ''); }
     return !!s && legacyKey != null && s === legacyHash(legacyKey, pw);
   };
+  // en ligne, l'empreinte n'est jamais publique : la fiche du compte ne garde que ses paramètres (« pbkdf2$itérations$sel »)
+  // et la base compare l'empreinte calculée à celle qu'elle garde cachée (keys/<compte>)
+  A.pwParams = (stored) => { const s = String(stored || ''); return s.startsWith('pbkdf2$') ? s.split('$').slice(0, 3).join('$') : (s ? 'legacy' : ''); };
+  A.pwCandidate = (pp, pw, legacyKey) => {
+    const s = String(pp || '');
+    if (s.startsWith('pbkdf2$')) { const [, it, sh] = s.split('$'); return 'pbkdf2$' + it + '$' + sh + '$' + A.pbkdf2Hex(pw, sh, +it || PW_ITER); }
+    return s === 'legacy' && legacyKey != null ? legacyHash(legacyKey, pw) : '';
+  };
 
   // ---------- administrateur principal (unique) ----------
   // Seule l'empreinte PBKDF2 du mot de passe figure ici, jamais le mot de passe lui-même.
-  A.VERSION = '5.4 du 26 novembre 2026';
+  A.VERSION = '5.5 du 20 décembre 2026';
   A.PRINCIPAL_CODE = 'BAGLAM-001';
   const PRINCIPAL_HASH = 'pbkdf2$200000$8906d87c0de8182947ceb45294b00c04$2cd38a54aff17e64a795c85da5a3e10c3f1c96b72b02b8ceaec3f58c0a9e502b';
   A.principalRecord = () => ({ id: 'u-principal', name: 'Administrateur principal', role: 'admin', code: A.PRINCIPAL_CODE, principal: true, titre: 'Administrateur principal', dept: 'Administration de la plateforme', pw: PRINCIPAL_HASH, active: true, created: Date.now() });
@@ -129,7 +137,7 @@
     if (String(p.code || '').toUpperCase() !== A.PRINCIPAL_CODE) { p.code = A.PRINCIPAL_CODE; changed = true; }
     if (!p.principal) { p.principal = true; changed = true; }
     if (p.active === false) { p.active = true; changed = true; }
-    if (!p.pw) { p.pw = PRINCIPAL_HASH; changed = true; }
+    if (!p.pw && !p.pp) { p.pw = PRINCIPAL_HASH; changed = true; }
     D.users.forEach((u) => {
       if (u === p) return;
       if (String(u.code || '').toUpperCase() === A.PRINCIPAL_CODE) { recode(D, u, A.nextAdminCode(D)); changed = true; }

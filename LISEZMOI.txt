@@ -1,11 +1,46 @@
 INFOCHIMIE UK — PLATEFORME D'INFORMATIQUE APPLIQUÉE À LA CHIMIE
 Cours « ChemSketch et Avogadro : dessiner les structures 2D et 3D »
-Version en ligne, synchronisée en temps réel avec Firebase
+Version 5.5 en ligne, synchronisée en temps réel avec Firebase
 Développée par M. Alhouseny CISSE et son assistant Sory BAGAYOKO
 =====================================================================
 
 Projet Firebase : infochimie-uk
 Adresse du site une fois publié : https://infochimie-uk.web.app
+
+VERSION 5.5 (20 DÉCEMBRE 2026) — SÉCURITÉ PAR RÔLE
+- Les mots de passe ne figurent plus dans les fiches des comptes. Chaque compte garde son empreinte
+  (PBKDF2) dans une partie cachée de la base (keys), que personne ne peut lire, même avec les outils
+  de développeur du navigateur.
+- À la connexion, l'appareil calcule l'empreinte du mot de passe saisi et ouvre une session dans la
+  base (sess). Les règles de la base n'acceptent cette session que si l'empreinte est exacte : un
+  visiteur ne peut donc pas se faire passer pour quelqu'un d'autre.
+- Les règles (database.rules.json) appliquent ensuite le rôle du compte connecté :
+    * étudiant : lit et écrit seulement ses propres données (progression, tests, dépôts, molécules,
+      notifications, évaluations reçues) ; voit la liste des enseignants et administrateurs ;
+      ne peut plus modifier un dépôt une fois envoyé, ni sa note, ni son rôle, ni son identifiant ;
+    * enseignant : voit tous les étudiants et leurs résultats, corrige et note les TP, gère cours,
+      questions, vidéos et documents, publie les modules ; ne gère pas les comptes ;
+    * administrateur : tout ce qui précède, plus la gestion des étudiants et enseignants et les
+      évaluations de l'évolution ;
+    * administrateur principal (BAGLAM-001) : seul à créer, modifier ou supprimer un administrateur,
+      à restaurer une sauvegarde et à réinitialiser la plateforme.
+- Un compte désactivé ou supprimé perd aussitôt l'accès, même s'il était ouvert sur un appareil.
+- Changer son mot de passe ferme les sessions ouvertes avec l'ancien sur les autres appareils.
+- Autorisations : les cases que les règles de la base ne permettent pas (par exemple « Gérer les
+  utilisateurs » pour les enseignants) sont grisées.
+- Réinitialiser la plateforme conserve désormais le mot de passe ACTUEL du compte principal.
+- « Mot de passe oublié » : en ligne, la réinitialisation passe toujours par un administrateur.
+
+MIGRATION DEPUIS LA VERSION 5.4 (une seule fois, déjà faite si vous lisez ceci après la mise en ligne)
+1. Publiez le nouveau database.rules.json (Realtime Database › Règles › Publier). Tant que la base
+   n'est pas migrée, ces règles laissent fonctionner l'ancienne version du site (mode installation).
+2. Envoyez les fichiers de ce paquet sur GitHub, attendez une à deux minutes, rechargez avec Ctrl+F5
+   et vérifiez « Version 5.5 » en bas de l'Espace administrateur.
+3. Connectez-vous aussitôt avec le compte principal BAGLAM-001 : la plateforme range toutes les
+   empreintes dans la partie cachée, retire les mots de passe des fiches et ferme le mode
+   installation. Les autres comptes se connectent ensuite normalement, avec leur mot de passe habituel.
+- Base neuve ou vidée : au premier lancement, les comptes de démonstration sont créés ; le compte
+  principal doit se connecter tout de suite après, pour créer sa propre clé.
 
 CE QUI CHANGE
 - Toutes les données (comptes, progression, quiz, dépôts de TP, corrections, notifications,
@@ -60,13 +95,16 @@ NOUVEAUTÉS DE CETTE VERSION
       au moins 8 caractères, une majuscule, une minuscule, un chiffre, un caractère spécial) ;
     * administrateurs : code identifiant personnel, voir ci-dessous.
 - Mots de passe enregistrés sous forme d'empreinte PBKDF2-SHA256 salée (100 000 itérations ;
-  200 000 pour le compte principal). Les anciennes empreintes sont converties à la connexion.
+  200 000 pour l'empreinte d'origine du compte principal), dans une partie de la base que personne
+  ne peut lire. Les anciennes empreintes sont converties à la connexion.
 
 ADMINISTRATEURS
 - Un seul administrateur principal : code identifiant BAGLAM-001. Son mot de passe est celui qui a
   été communiqué au développeur ; il ne figure nulle part dans le code ni dans ce document (seule
   son empreinte PBKDF2 est intégrée). Le compte principal est créé automatiquement, y compris dans
   une base en ligne déjà existante. Il ne peut être ni supprimé, ni désactivé, ni rétrogradé.
+  À sa première connexion sur la base en ligne, son empreinte est recalculée avec un sel nouveau :
+  celle qui figure dans le code ne permet donc pas d'ouvrir une session.
 - Seul l'administrateur principal crée les autres comptes administrateurs : Utilisateurs › rôle
   « Administrateur ». Le code identifiant est généré automatiquement à chaque création
   (BAGLAM-002, BAGLAM-003, …) et un mot de passe provisoire s'affiche une seule fois ; le nouvel
@@ -95,8 +133,7 @@ MISE EN LIGNE (une seule fois)
    Cette commande publie le site ET les règles de sécurité de la base (database.rules.json).
    (Sans l'outil en ligne de commande, vous pouvez aussi copier le contenu de database.rules.json
    dans la console : Realtime Database › Règles › Publier.)
-   Ces règles remplacent les règles « mode test » (ouvertes à tous jusqu'au 23/12/2026) : seuls
-   les visiteurs de l'application peuvent lire et écrire, et les index (.indexOn) permettent
+   Ces règles appliquent la sécurité par rôle décrite plus haut ; les index (.indexOn) permettent
    à chaque étudiant de ne télécharger que ses propres données.
 6. Ouvrez https://infochimie-uk.web.app. Au premier lancement, la base est créée
    automatiquement avec les données de démonstration.
@@ -128,12 +165,20 @@ MISES À JOUR DU SITE
   (backend: 'rtdb' = Realtime Database ; backend: 'firestore' = Cloud Firestore, si un jour vous changez).
 
 SÉCURITÉ — À LIRE
-- Les règles actuelles réservent la base aux visiteurs de l'application, mais toute personne qui
-  ouvre le site peut, avec des outils de développeur, lire et modifier les données. C'est suffisant
-  pour des essais et la démonstration, pas pour des notes officielles.
-- Étape suivante recommandée avant l'usage réel avec des étudiants : passer les comptes sur Firebase
-  Authentication (un compte Firebase par utilisateur) et des règles par rôle (un étudiant ne lit que
-  ses données, seuls enseignants et administrateurs voient les résultats de tous).
+- La connexion anonyme doit rester activée (Authentication › Méthode de connexion › Anonyme) : chaque
+  appareil reçoit ainsi un identifiant Firebase, auquel la base rattache la session du compte connecté.
+- Ce que les règles empêchent : lire les mots de passe ou les données d'un autre étudiant, modifier
+  sa note ou son rôle, se faire passer pour un autre compte, effacer la base, créer un administrateur
+  sans être le compte principal.
+- Ce qui reste possible : un étudiant peut, avec les outils de développeur, falsifier ses propres
+  résultats calculés dans le navigateur (progression, scores des tests et examens corrigés
+  automatiquement). Les notes données par un enseignant (TP) ou par l'administration (évaluations)
+  sont protégées. Pour un examen officiel, faites corriger ou vérifier par un enseignant.
+- Toute personne qui connaît un matricule peut voir le nom et la filière associés (nécessaire à la
+  connexion), mais rien d'autre.
+- Les mots de passe faibles restent devinables : gardez la règle des 8 caractères avec majuscule,
+  minuscule, chiffre et caractère spécial.
+- Les règles par rôle concernent la Realtime Database (backend: 'rtdb'), utilisée par cette version.
 
 LICENCES ET SOURCES
 - Données des composés recherchés en ligne : PubChem (National Center for Biotechnology

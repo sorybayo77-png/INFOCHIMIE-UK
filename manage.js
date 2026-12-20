@@ -387,14 +387,17 @@ ${L.map(({ s, x, ev }) => `<tr><td><code>${esc(s.matricule || '—')}</code></td
   };
 
   // =========================================================== AUTORISATIONS
+  // en ligne, les règles de la base réservent certaines actions à certains rôles : ces cases restent verrouillées
+  const STU_OK = ['cours.lire', 'tp.deposer', 'eval.passer'], ENS_NO = ['users.gerer', 'plateforme.admin'];
+  const permLocked = (r, k) => (r === 'admin' && (k === 'plateforme.admin' || k === 'users.gerer')) || (!!A.cloudLogin && ((r === 'etudiant' && !STU_OK.includes(k)) || (r === 'enseignant' && ENS_NO.includes(k))));
   A.route(/^autorisations$/, () => ({
     title: 'Autorisations', html: head('Rôles et autorisations', 'Cochez les permissions accordées à chaque rôle. Les menus et les actions s’adaptent immédiatement.') + `
 <div class="card scroll"><table class="tbl perm"><thead><tr><th>Permission</th>${Object.values(A.roleName).map((r) => `<th>${r}</th>`).join('')}</tr></thead><tbody>
-${A.PERMS.map(([k, label]) => `<tr><td>${esc(label)}<br><code class="small">${k}</code></td>${Object.keys(A.roleName).map((r) => `<td><input type="checkbox" style="width:20px;height:20px;accent-color:var(--blue)" aria-label="${esc(label)} — ${A.roleName[r]}" data-chg="perm" data-r="${r}" data-k="${k}" ${A.DB.perms[r][k] ? 'checked' : ''} ${r === 'admin' && (k === 'plateforme.admin' || k === 'users.gerer') ? 'disabled' : ''}></td>`).join('')}</tr>`).join('')}
+${A.PERMS.map(([k, label]) => `<tr><td>${esc(label)}<br><code class="small">${k}</code></td>${Object.keys(A.roleName).map((r) => `<td><input type="checkbox" style="width:20px;height:20px;accent-color:var(--blue)" aria-label="${esc(label)} — ${A.roleName[r]}" data-chg="perm" data-r="${r}" data-k="${k}" ${A.DB.perms[r][k] ? 'checked' : ''} ${permLocked(r, k) ? 'disabled' : ''}></td>`).join('')}</tr>`).join('')}
 <tr><td>Contrôler l’évolution de tous les étudiants et l’évaluer<br><span class="small muted">Fenêtre réservée aux administrateurs, non modifiable</span></td><td>—</td><td>—</td><td>${I('check', 20)}</td></tr>
-</tbody></table><button class="btn" data-act="resetPerms">Rétablir les autorisations par défaut</button></div>`
+</tbody></table>${A.cloudLogin ? '<p class="small muted">Cases grisées : la base en ligne réserve ces actions à certains rôles (gestion des comptes : administrateurs ; gestion des cours, corrections et résultats de tous : enseignants et administrateurs).</p>' : ''}<button class="btn" data-act="resetPerms">Rétablir les autorisations par défaut</button></div>`
   }), { principal: true });
-  A.chg.perm = (el) => { if (!A.isPrincipal(A.me())) return; A.DB.perms[el.dataset.r][el.dataset.k] = el.checked; A.log('Autorisation modifiée', A.roleName[el.dataset.r] + ' · ' + el.dataset.k + ' = ' + (el.checked ? 'oui' : 'non')); A.save(); A.toast('Autorisation enregistrée'); };
+  A.chg.perm = (el) => { if (!A.isPrincipal(A.me()) || permLocked(el.dataset.r, el.dataset.k)) return; A.DB.perms[el.dataset.r][el.dataset.k] = el.checked; A.log('Autorisation modifiée', A.roleName[el.dataset.r] + ' · ' + el.dataset.k + ' = ' + (el.checked ? 'oui' : 'non')); A.save(); A.toast('Autorisation enregistrée'); };
   A.act.resetPerms = () => A.isPrincipal(A.me()) && A.confirm('Rétablir les autorisations par défaut ?', () => { A.DB.perms = { etudiant: { 'cours.lire': true, 'tp.deposer': true, 'eval.passer': true }, enseignant: { 'cours.lire': true, 'cours.gerer': true, 'questions.gerer': true, 'travaux.corriger': true, 'resultats.voir': true, 'stats.voir': true }, admin: Object.fromEntries(A.PERMS.map(([k]) => [k, true])) }; A.log('Autorisations rétablies'); A.save(); A.render(); }, 'Rétablir', false);
 
   // =========================================================== JOURNAL

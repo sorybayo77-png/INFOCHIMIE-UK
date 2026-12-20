@@ -162,7 +162,7 @@ ${(etu ? dStu : dEns) ? `<hr><h4>Compte de démonstration</h4><div class="demo-a
   }, { public: true, guest: true });
 
   const afterLogin = (u) => { const t = A.after; A.after = null; A.go(t && !/^(connexion|connexion-admin|inscription|mot-de-passe|accueil)$/.test(t) ? t : (u.role === 'admin' ? 'controle' : 'tableau')); };
-  A.act.demoLogin = (el) => { const u = A.DB.users.find((x) => x.id === el.dataset.id && x.demo && x.role !== 'admin'); if (!u) { A.toast('Compte introuvable.'); return; } if (u.active === false) { A.toast('Ce compte est désactivé.'); return; } A.login(u); afterLogin(u); };
+  A.act.demoLogin = async (el) => { const u = A.DB.users.find((x) => x.id === el.dataset.id && x.demo && x.role !== 'admin'); if (!u) { A.toast('Compte introuvable.'); return; } if (u.active === false) { A.toast('Ce compte est désactivé.'); return; } if (A.cloudLogin && !(await A.cloudLogin(u, A.DEMO_PW))) { A.toast('Connexion refusée par la base en ligne.'); return; } A.login(u); afterLogin(u); };
   const fails = {};
   A.form.login = async (f, d) => {
     const kind = f.dataset.kind, idf = String(d.get('idf') || '').trim(), pw = String(d.get('pw') || ''), err = (m) => { f.querySelector('#lg-err').innerHTML = `<div class="alert bad">${m}</div>`; };
@@ -176,15 +176,23 @@ ${(etu ? dStu : dEns) ? `<hr><h4>Compte de démonstration</h4><div class="demo-a
     // le calcul de l'empreinte prend un instant : le bouton l'indique
     const btn = f.querySelector('button[type=submit], button:not([type])'), lbl = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Vérification…'; await new Promise((r) => setTimeout(r, 40)); }
-    if (kind === 'admin' && u && A.lockLegacyAdmins(A.DB)) A.save();
-    let ok = !!u && A.checkPw(u, pw);
-    // compte principal : le mot de passe d'origine (empreinte intégrée au code) reste valable tant que l'administrateur
-    // principal ne l'a pas lui-même changé dans son profil ; une empreinte différente (ancienne version, réinitialisation…) est remplacée
-    if (!ok && u && u.id === 'u-principal' && !u.pwChanged && A.principalPwOk(pw)) { u.pw = A.principalHash(); ok = true; A.DB.logs.unshift({ date: Date.now(), uid: u.id, act: 'Mot de passe principal rétabli', det: '' }); }
+    if (kind === 'admin' && u && !A.cloudLogin && A.lockLegacyAdmins(A.DB)) A.save();
+    let ok = false;
+    if (u && u.active === false) { if (btn) { btn.disabled = false; btn.innerHTML = lbl; } return err('Ce compte a été désactivé par l’administration.'); }
+    if (u && A.cloudLogin) ok = await A.cloudLogin(u, pw); // en ligne : la base vérifie elle-même le mot de passe
+    else if (u) {
+      ok = A.checkPw(u, pw);
+      // compte principal : le mot de passe d'origine (empreinte intégrée au code) reste valable tant que l'administrateur
+      // principal ne l'a pas lui-même changé dans son profil ; une empreinte différente (ancienne version, réinitialisation…) est remplacée
+      if (!ok && u.id === 'u-principal' && !u.pwChanged && A.principalPwOk(pw)) { u.pw = A.principalHash(); ok = true; A.DB.logs.unshift({ date: Date.now(), uid: u.id, act: 'Mot de passe principal rétabli', det: '' }); }
+    }
     if (btn) { btn.disabled = false; btn.innerHTML = lbl; }
     if (!ok) {
+      if (A.loginError === 'network') return err('Vérification en ligne impossible : contrôlez la connexion Internet, puis réessayez.');
+      if (A.loginError === 'auth') return err('La connexion anonyme de Firebase est indisponible : l’administrateur du projet doit l’activer (Authentication › Méthode de connexion › Anonyme).');
+      if (A.loginError === 'migration') return err('Ce compte n’a pas encore été transféré dans la nouvelle protection des mots de passe : l’administrateur principal doit se connecter une fois, puis réessayez.');
       fl.n++; if (fl.n >= 5) { fl.until = Date.now() + 60000; fl.n = 0; } fails[key] = fl;
-      if (kind === 'admin') A.DB.logs.unshift({ date: Date.now(), uid: u ? u.id : null, act: 'Échec de connexion administrateur', det: idf.toUpperCase() });
+      if (kind === 'admin') A.DB.logs.unshift({ date: Date.now(), uid: null, act: 'Échec de connexion administrateur', det: idf.toUpperCase() });
       A.save();
       return err((kind === 'etudiant' ? 'Matricule' : kind === 'admin' ? 'Code identifiant' : 'E-mail') + ' ou mot de passe incorrect.');
     }
@@ -222,6 +230,8 @@ ${(etu ? dStu : dEns) ? `<hr><h4>Compte de démonstration</h4><div class="demo-a
     if (!d.get('ok')) return err('Veuillez cocher la case d’acceptation.');
     const id = A.uid('u-');
     const u = { id, name, role: 'etudiant', matricule: mat, email, filiere: String(d.get('filiere')), pw: A.hashPw(id, pw), active: true, created: Date.now() };
+    // en ligne : le compte, son empreinte cachée et la session sont créés ensemble, avant tout autre enregistrement
+    if (A.cloudRegister) { try { await A.cloudRegister(u); } catch (e) { return err('Création du compte refusée par la base en ligne' + (e && e.code === 'auth' ? ' : la connexion anonyme de Firebase est indisponible.' : '. Réessayez dans un instant.')); } }
     A.DB.users.push(u); A.notify(u.id, 'Bienvenue ' + name.split(' ')[0] + ' ! Commencez par le module 1.', 'module-1');
     A.DB.session = u.id; A.log('Inscription', name + ' (' + mat + ')'); A.save(); A.go('tableau');
   };
@@ -229,7 +239,7 @@ ${(etu ? dStu : dEns) ? `<hr><h4>Compte de démonstration</h4><div class="demo-a
   // ---------- mot de passe oublié ----------
   A.route(/^mot-de-passe$/, () => {
     const st = A.resetState || {};
-    const body = !A.DB.demo
+    const body = !A.DB.demo || A.cloudLogin
       ? `<p>Pour des raisons de sécurité, la plateforme n’envoie pas de code par e-mail. Adressez-vous à l’administration : un administrateur génère pour vous un <b>mot de passe provisoire</b> depuis la gestion des utilisateurs, que vous changerez ensuite dans votre profil.</p>`
       : !st.uid ? `<p class="muted">Saisissez votre identifiant : matricule, adresse e-mail ou code administrateur.</p><form data-form="reset1" novalidate><div class="field"><label for="rs-e">Identifiant</label><input id="rs-e" name="idf" type="text" required></div><div id="rs-err"></div><button class="btn pri" style="width:100%">Recevoir un code</button></form>`
         : `<div class="alert info">Mode démonstration : le code de vérification est <b>${st.code}</b>. En service réel, la réinitialisation passe par l’administration.</div>
